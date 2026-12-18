@@ -96,20 +96,26 @@ def enc_text(data: bytes, pw: str) -> bytes:
     st = np.arange(1, len(mat) + 1, dtype=np.int64)
     tm = np.column_stack((st % MOD, (st * 13) % MOD))
     cipher = (((mat @ kA @ kB) + ch + tm) % MOD).astype(np.uint8).tobytes()
-    return salt + hmac.new(hkey, salt + cipher, hashlib.sha256).digest()[:8] + cipher
+    tag = hmac.new(hkey, salt + cipher, hashlib.sha256).digest()[:8]
+    return salt + tag + cipher
 
 def dec_text(cdata: bytes, pw: str) -> bytes:
-    if len(cdata) < 32 or (len(cdata) - 24) % 2 != 0: raise ValueError("النص تالف!")
+    if len(cdata) < 32 or (len(cdata) - 24) % 2 != 0:
+        raise ValueError("النص المشفر تالف أو غير مكتمل!")
     salt, tag, cipher = cdata[:16], cdata[16:24], cdata[24:]
     seed, _, _, iA, iB, hkey = derive_keys(pw, salt)
-    if not hmac.compare_digest(tag, hmac.new(hkey, salt + cipher, hashlib.sha256).digest()[:8]):
+    expected_tag = hmac.new(hkey, salt + cipher, hashlib.sha256).digest()[:8]
+    if not hmac.compare_digest(tag, expected_tag):
         raise ValueError("كلمة المرور خاطئة أو تم التلاعب بالنص!")
     mat = np.frombuffer(cipher, dtype=np.uint8).astype(np.int64).reshape(-1, 2)
     ch, _ = next_chaos(init_chaos(seed), len(mat) * 2)
     st = np.arange(1, len(mat) + 1, dtype=np.int64)
     tm = np.column_stack((st % MOD, (st * 13) % MOD))
     raw = ((((mat - ch - tm) % MOD) @ iB @ iA) % MOD).astype(np.uint8).tobytes()
-    return raw[8:8+int.from_bytes(raw[:8], "big")]
+    orig_len = int.from_bytes(raw[:8], "big")
+    if orig_len < 0 or orig_len > len(raw) - 8:
+        raise ValueError("خطأ في استعادة طول النص!")
+    return raw[8:8+orig_len]
 
 def to_stealth_numbers(raw: bytes) -> str:
   d = "".join(f"{b:03d}" for b in raw)
