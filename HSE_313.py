@@ -31,7 +31,7 @@ def print_banner():
   os.system("clear")
   print(f"{C_CYAN}{C_BOLD}========================================================")
   print(f"   {C_PURPLE}⚛  نظام التناظر الهولوغرافي الشامل (HSE-313)  ⚛{C_CYAN}")
-  print(f"   {C_GRAY}HSE-313 Quantum-Chaos + AES-256 + Encrypted ZIP v6.0{C_CYAN}")
+  print(f"   {C_GRAY}HSE-313 Quantum-Chaos + AES-256 + Encrypted ZIP v7.0 Salted{C_CYAN}")
   print(f"========================================================{C_RESET}")
 
 
@@ -52,80 +52,64 @@ def security_gate():
   sys.exit(f"{C_RED}⛔ تم إغلاق النظام لتجاوز المحاولات المسموحة.{C_RESET}")
 
 
-def derive_keys(pw: str):
-  d = hashlib.sha512(pw.encode()).digest()
-  seed = 0.1 + (int.from_bytes(d[:8], "big") / (2**64)) * 0.8
-  a = (int.from_bytes(d[8:12], "big") % 50) + 1
-  b = (int.from_bytes(d[12:16], "big") % 50) + 1
-  c = (int.from_bytes(d[16:20], "big") % 50) + 1
-  e = (int.from_bytes(d[20:24], "big") % 50) + 1
-  kA = np.array([[a * b + 1, a], [b, 1]], dtype=np.int64)
-  iA = np.array([[1, -a], [-b, a * b + 1]], dtype=np.int64)
-  kB = np.array([[c * e + 1, c], [e, 1]], dtype=np.int64)
-  iB = np.array([[1, -c], [-e, c * e + 1]], dtype=np.int64)
-  return seed, kA, kB, iA, iB, d[24:56]
-
+def derive_keys(pw: str, salt: bytes = b""):
+    d = hashlib.pbkdf2_hmac("sha512", pw.encode(), salt, 100000, dklen=64) if salt else hashlib.sha512(pw.encode()).digest()
+    seed = 0.1 + (int.from_bytes(d[:8], "big") / (2**64)) * 0.8
+    a, b = (int.from_bytes(d[8:12], "big") % 50) + 1, (int.from_bytes(d[12:16], "big") % 50) + 1
+    c, e = (int.from_bytes(d[16:20], "big") % 50) + 1, (int.from_bytes(d[20:24], "big") % 50) + 1
+    kA = np.array([[a*b+1, a], [b, 1]], dtype=np.int64)
+    iA = np.array([[1, -a], [-b, a*b+1]], dtype=np.int64)
+    kB = np.array([[c*e+1, c], [e, 1]], dtype=np.int64)
+    iB = np.array([[1, -c], [-e, c*e+1]], dtype=np.int64)
+    return seed, kA, kB, iA, iB, d[24:56]
 
 def init_chaos(seed: float) -> float:
-  x = seed
-  for _ in range(100):
-    x = 3.99999 * x * (1.0 - x)
-  return x
-
+    x = seed
+    for _ in range(100):
+        x = 3.99999 * x * (1.0 - x)
+    return x
 
 def next_chaos(x: float, length: int):
-  r, scale = 3.99999, 1_000_000_000.0
-  vals = [0] * length
-  for i in range(length):
-    x = r * x * (1.0 - x)
-    vals[i] = int(x * scale) % MOD
-  return np.array(vals, dtype=np.int64).reshape(-1, 2), x
-
+    r, scale = 3.99999, 1_000_000_000.0
+    vals = [0] * length
+    for i in range(length):
+        x = r * x * (1.0 - x)
+        vals[i] = int(x * scale) % MOD
+    return np.array(vals, dtype=np.int64).reshape(-1, 2), x
 
 def progress(curr: int, tot: int, title: str):
-  if tot <= 0:
-    return
-  pct = min(100.0, (curr / tot) * 100)
-  fill = int(22 * curr // tot)
-  bar = f"{C_GREEN}{'#' * fill}{C_GRAY}{'-' * (22 - fill)}{C_RESET}"
-  sys.stdout.write(
-      f"\r{C_CYAN}{title}{C_RESET} [{bar}] {C_YELLOW}{pct:5.1f}%{C_RESET}"
-      f" ({C_PURPLE}{curr/1048576:.1f}/{tot/1048576:.1f} MB{C_RESET})"
-  )
-  sys.stdout.flush()
-  if curr >= tot:
-    print()
-
+    if tot <= 0: return
+    pct = min(100.0, (curr / tot) * 100)
+    fill = int(22 * curr // tot)
+    bar = f"{C_GREEN}{"#" * fill}{C_GRAY}{"-" * (22 - fill)}{C_RESET}"
+    sys.stdout.write(f"\r{C_CYAN}{title}{C_RESET} [{bar}] {C_YELLOW}{pct:5.1f}%{C_RESET} ({C_PURPLE}{curr/1048576:.1f}/{tot/1048576:.1f} MB{C_RESET})")
+    sys.stdout.flush()
+    if curr >= tot: print()
 
 def enc_text(data: bytes, pw: str) -> bytes:
-  seed, kA, kB, _, _, hkey = derive_keys(pw)
-  pay = len(data).to_bytes(8, "big") + data
-  if len(pay) % 2 != 0:
-    pay += b"\x00"
-  mat = np.frombuffer(pay, dtype=np.uint8).astype(np.int64).reshape(-1, 2)
-  ch, _ = next_chaos(init_chaos(seed), len(mat) * 2)
-  st = np.arange(1, len(mat) + 1, dtype=np.int64)
-  tm = np.column_stack((st % MOD, (st * 13) % MOD))
-  cipher = (((mat @ kA @ kB) + ch + tm) % MOD).astype(np.uint8).tobytes()
-  return hmac.new(hkey, cipher, hashlib.sha256).digest()[:8] + cipher
-
+    salt = os.urandom(16)
+    seed, kA, kB, _, _, hkey = derive_keys(pw, salt)
+    pay = len(data).to_bytes(8, "big") + data
+    if len(pay) % 2 != 0: pay += bytes([0])
+    mat = np.frombuffer(pay, dtype=np.uint8).astype(np.int64).reshape(-1, 2)
+    ch, _ = next_chaos(init_chaos(seed), len(mat) * 2)
+    st = np.arange(1, len(mat) + 1, dtype=np.int64)
+    tm = np.column_stack((st % MOD, (st * 13) % MOD))
+    cipher = (((mat @ kA @ kB) + ch + tm) % MOD).astype(np.uint8).tobytes()
+    return salt + hmac.new(hkey, salt + cipher, hashlib.sha256).digest()[:8] + cipher
 
 def dec_text(cdata: bytes, pw: str) -> bytes:
-  seed, _, _, iA, iB, hkey = derive_keys(pw)
-  if len(cdata) < 16 or (len(cdata) - 8) % 2 != 0:
-    raise ValueError("النص تالف!")
-  tag, cipher = cdata[:8], cdata[8:]
-  if not hmac.compare_digest(
-      tag, hmac.new(hkey, cipher, hashlib.sha256).digest()[:8]
-  ):
-    raise ValueError("كلمة المرور خاطئة أو تم التلاعب بالنص!")
-  mat = np.frombuffer(cipher, dtype=np.uint8).astype(np.int64).reshape(-1, 2)
-  ch, _ = next_chaos(init_chaos(seed), len(mat) * 2)
-  st = np.arange(1, len(mat) + 1, dtype=np.int64)
-  tm = np.column_stack((st % MOD, (st * 13) % MOD))
-  raw = ((((mat - ch - tm) % MOD) @ iB @ iA) % MOD).astype(np.uint8).tobytes()
-  return raw[8 : 8 + int.from_bytes(raw[:8], "big")]
-
+    if len(cdata) < 32 or (len(cdata) - 24) % 2 != 0: raise ValueError("النص تالف!")
+    salt, tag, cipher = cdata[:16], cdata[16:24], cdata[24:]
+    seed, _, _, iA, iB, hkey = derive_keys(pw, salt)
+    if not hmac.compare_digest(tag, hmac.new(hkey, salt + cipher, hashlib.sha256).digest()[:8]):
+        raise ValueError("كلمة المرور خاطئة أو تم التلاعب بالنص!")
+    mat = np.frombuffer(cipher, dtype=np.uint8).astype(np.int64).reshape(-1, 2)
+    ch, _ = next_chaos(init_chaos(seed), len(mat) * 2)
+    st = np.arange(1, len(mat) + 1, dtype=np.int64)
+    tm = np.column_stack((st % MOD, (st * 13) % MOD))
+    raw = ((((mat - ch - tm) % MOD) @ iB @ iA) % MOD).astype(np.uint8).tobytes()
+    return raw[8:8+int.from_bytes(raw[:8], "big")]
 
 def to_stealth_numbers(raw: bytes) -> str:
   d = "".join(f"{b:03d}" for b in raw)
