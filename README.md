@@ -1,4 +1,4 @@
-# ⚛ HSE-313 Ultimate Cipher (v8.0 Quantum-Hybrid)
+# ⚛ HSE-313 Ultimate Cipher (v9.0 Omega-Quantum)
 
 منصة تشفير متكاملة تجمع بين الهندسة غير التبديلية، نظرية الفوضى اللوجستية، الملح العشوائي الفيزيائي، والمعايير العالمية القياسية (**AES-256-GCM** & **Encrypted ZIP**).
 
