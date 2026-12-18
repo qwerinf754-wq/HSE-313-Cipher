@@ -5,7 +5,7 @@ import hmac
 import os
 import sys
 import time
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM, ChaCha20Poly1305
 import numpy as np
 import pyzipper
 
@@ -31,7 +31,7 @@ def print_banner():
   os.system("clear")
   print(f"{C_CYAN}{C_BOLD}========================================================")
   print(f"   {C_PURPLE}⚛  نظام التناظر الهولوغرافي الشامل (HSE-313)  ⚛{C_CYAN}")
-  print(f"   {C_GRAY}HSE-313 Quantum-Chaos + AES-256 + Encrypted ZIP v7.0 Salted{C_CYAN}")
+  print(f"   {C_GRAY}HSE-313 Quantum-Chaos + AES-256 + Encrypted ZIP v8.0 Quantum-Hybrid{C_CYAN}")
   print(f"========================================================{C_RESET}")
 
 
@@ -277,7 +277,7 @@ def aes256_encrypt_file(path: str, pw: str, shred: bool):
   key = hashlib.pbkdf2_hmac("sha256", pw.encode("utf-8"), salt, 200000, dklen=32)
   with open(path, "rb") as f:
     data = f.read()
-  ct = AESGCM(key).encrypt(nonce, data, None)
+  ct = AESGCM, ChaCha20Poly1305(key).encrypt(nonce, data, None)
   out = path + ".aes"
   with open(out, "wb") as f:
     f.write(b"AES256" + salt + nonce + ct)
@@ -294,7 +294,7 @@ def aes256_decrypt_file(path: str, pw: str, del_enc: bool):
   salt, nonce, ct = raw[6:22], raw[22:34], raw[34:]
   key = hashlib.pbkdf2_hmac("sha256", pw.encode("utf-8"), salt, 200000, dklen=32)
   try:
-    pt = AESGCM(key).decrypt(nonce, ct, None)
+    pt = AESGCM, ChaCha20Poly1305(key).decrypt(nonce, ct, None)
   except Exception:
     raise ValueError("كلمة مرور AES خاطئة أو الملف تالف!")
   out = path[:-4] if path.endswith(".aes") else path + ".dec"
@@ -304,6 +304,28 @@ def aes256_decrypt_file(path: str, pw: str, del_enc: bool):
     os.remove(path)
   return out
 
+
+def chacha20_encrypt_file(path: str, pw: str, shred: bool):
+    salt, nonce = os.urandom(16), os.urandom(12)
+    key = hashlib.pbkdf2_hmac("sha256", pw.encode("utf-8"), salt, 200000, dklen=32)
+    with open(path, "rb") as f: data = f.read()
+    ct = ChaCha20Poly1305(key).encrypt(nonce, data, None)
+    out = path + ".chacha"
+    with open(out, "wb") as f: f.write(b"CHACHA" + salt + nonce + ct)
+    if shred: shred_file(path)
+    return out
+
+def chacha20_decrypt_file(path: str, pw: str, del_enc: bool):
+    with open(path, "rb") as f: raw = f.read()
+    if not raw.startswith(b"CHACHA") or len(raw) < 34: raise ValueError("ترويسة ChaCha20 غير صالحة!")
+    salt, nonce, ct = raw[6:22], raw[22:34], raw[34:]
+    key = hashlib.pbkdf2_hmac("sha256", pw.encode("utf-8"), salt, 200000, dklen=32)
+    try: pt = ChaCha20Poly1305(key).decrypt(nonce, ct, None)
+    except Exception: raise ValueError("كلمة مرور ChaCha20 خاطئة أو الملف تالف!")
+    out = path[:-7] if path.endswith(".chacha") else path + ".dec"
+    with open(out, "wb") as f: f.write(pt)
+    if del_enc: os.remove(path)
+    return out
 
 def zip_encrypt_target(target_path: str, pw: str):
     out_zip = target_path.rstrip("/\\") + ".zip"
@@ -341,14 +363,15 @@ def main_menu():
         print(f"{C_BOLD}{C_YELLOW}  [7]{C_RESET} تشفير مجلد كامل (.hse)              {C_BOLD}{C_YELLOW}[8]{C_RESET} فك تشفير مجلد كامل (.hse)")
         print(f"\n{C_CYAN}{C_BOLD}  --- المعايير العالمية القياسية ---{C_RESET}")
         print(f"{C_BOLD}{C_CYAN}  [9]{C_RESET} تشفير ملف AES-256-GCM               {C_BOLD}{C_CYAN}[10]{C_RESET} فك تشفير ملف AES-256")
-        print(f"{C_BOLD}{C_GREEN} [11]{C_RESET} ضغط وتشفير ZIP محمي               {C_BOLD}{C_GREEN}[12]{C_RESET} فك ضغط أرشيف ZIP مشفر")
+        print(f"{C_BOLD}{C_PURPLE} [11]{C_RESET} تشفير ChaCha20-Poly1305 (للهواتف)   {C_BOLD}{C_PURPLE}[12]{C_RESET} فك تشفير ChaCha20-Poly1305")
+        print(f"{C_BOLD}{C_GREEN} [13]{C_RESET} ضغط وتشفير ZIP محمي               {C_BOLD}{C_GREEN}[14]{C_RESET} فك ضغط أرشيف ZIP مشفر")
         print(f"\n{C_BOLD}{C_RED}  [0]{C_RESET} خروج آمن")
 
         ch = input(f"\n{C_CYAN}⚡ اختر رقم العملية: {C_RESET}").strip()
         if ch == "0":
             print(f"{C_PURPLE}👋 تم إغلاق الجلسة وتصفير الذاكرة المؤقتة.{C_RESET}")
             break
-        if ch not in {str(i) for i in range(1, 13)}:
+        if ch not in {str(i) for i in range(1, 15)}:
             continue
 
         pw = getpass.getpass(f"{C_YELLOW}🔑 كلمة مرور التشفير: {C_RESET}")
@@ -439,6 +462,19 @@ def main_menu():
             else:
                 print(f"{C_RED}✘ الملف غير موجود!{C_RESET}")
         elif ch == "11":
+            p = input(f"{C_CYAN}⚡ مسار الملف لتشفيره بـ ChaCha20: {C_RESET}").strip()
+            if os.path.isfile(p):
+                s = input(f"{C_RED}🔥 حذف آمن للأصل؟ (y/n): {C_RESET}").strip().lower() == "y"
+                out = chacha20_encrypt_file(p, pw, s); print(f"{C_GREEN}✔ حُفظ: {out}{C_RESET}")
+            else: print(f"{C_RED}✘ الملف غير موجود!{C_RESET}")
+        elif ch == "12":
+            p = input(f"{C_CYAN}⚡ مسار الملف (.chacha): {C_RESET}").strip()
+            if os.path.isfile(p):
+                d = input(f"{C_YELLOW}🗑 حذف المشفر بعد الفك؟ (y/n): {C_RESET}").strip().lower() == "y"
+                try: out = chacha20_decrypt_file(p, pw, d); print(f"{C_GREEN}✔ استُعيد: {out}{C_RESET}")
+                except Exception as e: print(f"{C_RED}✘ {e}{C_RESET}")
+            else: print(f"{C_RED}✘ الملف غير موجود!{C_RESET}")
+        elif ch == "13":
             p_file = input(f"{C_CYAN}📦 مسار الملف أو المجلد (ZIP): {C_RESET}").strip()
             if os.path.exists(p_file):
                 out = zip_encrypt_target(p_file, pw)
